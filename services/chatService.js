@@ -1,5 +1,11 @@
 "use strict";
 const models = Object.freeze(["gemini-3.5-flash-lite", "gemini-3.6-flash"]);
+const hydrogen = "gemini-4-hydrogen";
+function route(env) {
+  const freeKey = env.MARIA_FREE_GEMINI_KEY?.trim();
+  return freeKey ? { key: freeKey, selected: [hydrogen, models[0]] }
+    : { key: env.GEMINI_API_KEY?.trim(), selected: models };
+}
 const system = [
   "Sos María, asistente virtual de Virtual Life en Nicaragua. Usá voseo natural y contestá la pregunta concreta en 1 a 4 oraciones completas, sin Markdown.",
   "Virtual Life lleva experiencias de realidad virtual al lugar de cumpleaños, reuniones y eventos empresariales. No atiende en un local. El WhatsApp oficial es +505 7554-4500.",
@@ -54,10 +60,10 @@ function contentsFor(history, current) {
 }
 async function generateReply(message,history,env = process.env,{request=globalThis.fetch,budgetMs=9000,log=console,channel="web"}={}) {
   const current = summarize(message);
-  const key = env.GEMINI_API_KEY?.trim();
+  const {key,selected}=route(env);
   if (!current || !key) return null;
   const deadline = Date.now()+budgetMs;
-  for (const [i,model] of models.entries()) {
+  for (const [i,model] of selected.entries()) {
     const remaining=deadline-Date.now();
     if (remaining<350) break;
     try {
@@ -66,12 +72,12 @@ async function generateReply(message,history,env = process.env,{request=globalTh
         signal:AbortSignal.timeout(i===0 ? Math.min(remaining,Math.floor(budgetMs*0.67)) : remaining),
         body:JSON.stringify({
           systemInstruction:{parts:[{text:system}]},contents:contentsFor(history,current),
-          generationConfig:{temperature:0.35,maxOutputTokens:640,thinkingConfig:{thinkingLevel:"MINIMAL"}}
+          generationConfig:{temperature:0.35,maxOutputTokens:model===hydrogen?1000:640,thinkingConfig:{thinkingLevel:model===hydrogen?"LOW":"MINIMAL"}}
         })
       });
       if (!response.ok) {
         log.warn("[Maria] gemini_http",{channel,model,status:response.status});
-        if (response.status===401 || response.status===403) return null;
+        if (response.status===401 || (response.status===403 && model!==hydrogen)) return null;
         continue;
       }
       const data=await response.json();
@@ -89,9 +95,10 @@ async function generateReply(message,history,env = process.env,{request=globalTh
   return null;
 }
 function getChatStatus(env=process.env) {
-  const configured=!!env.GEMINI_API_KEY?.trim();
-  return {version:"7.0.0",geminiConfigured:configured,primaryEngine:configured?models[0]:"Respuestas locales",
-    fallbackEngine:configured?models[1]:null,emergencyEngine:"Respuestas locales",
+  const {key,selected}=route(env);
+  const configured=!!key;
+  return {version:"7.1.0",geminiConfigured:configured,primaryEngine:configured?selected[0]:"Respuestas locales",
+    fallbackEngine:configured?selected[1]:null,emergencyEngine:"Respuestas locales",
     status:configured?"Clave configurada; disponibilidad según la API de Google":"Sin clave de Gemini"};
 }
 async function processChatMessage(message,history,env,options) {

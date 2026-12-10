@@ -23,3 +23,17 @@ test('does not publish unsupported prices or retry forbidden access',async()=>{
  assert.equal(out,null);
  let n=0;await generateReply('Hola',[],env,{log,request:async()=>{n++;return new Response('',{status:403});}});assert.equal(n,1);
 });
+
+test('Hydrogen uses LOW and both models use only the verified free project key',async()=>{
+ const calls=[];
+ const out=await generateReply('cumpleaños en Masaya',[],{GEMINI_API_KEY:'do-not-use',MARIA_FREE_GEMINI_KEY:'verified-free'},{log,request:async(url,opt)=>{
+  calls.push([url.split('/').at(-1),opt.headers['x-goog-api-key'],JSON.parse(opt.body).generationConfig.thinkingConfig.thinkingLevel]);
+  return calls.length===1?new Response('',{status:429}):result('Te podemos orientar.');
+ }});
+ assert.deepEqual(calls,[['gemini-4-hydrogen:generateContent','verified-free','LOW'],['gemini-3.5-flash-lite:generateContent','verified-free','MINIMAL']]);
+ assert.equal(out.model,'gemini-3.5-flash-lite');
+});
+test('uses Hydrogen directly when the free project responds',async()=>{
+ const out=await generateReply('hola',[],{MARIA_FREE_GEMINI_KEY:'verified-free'},{log,request:async()=>result('¡Hola!')});
+ assert.equal(out.model,'gemini-4-hydrogen');
+});
