@@ -225,24 +225,8 @@ app.get("/api/health", (req, res) => {
 
 // Ruta de diagnóstico del chatbot
 app.get("/api/chat-status", (req, res) => {
-  const { GEMINI_31_MODELS, GEMINI_25_MODELS } = require("./services/chatService");
-  const hasGemini = !!(process.env.GEMINI_API_KEY?.trim());
-
-  res.json({
-    version:          "6.0.0",
-    geminiConfigured: hasGemini,
-    primaryEngine:    hasGemini ? "Gemini 3.1 (flash-lite-preview → pro-preview)" : "Respuestas locales",
-    fallbackEngine:   hasGemini ? "Gemini 2.5 (pro → flash)"                      : "—",
-    emergencyEngine:  "Respuestas locales pre-programadas",
-    models: {
-      tier1_primary:  GEMINI_31_MODELS,
-      tier2_fallback: GEMINI_25_MODELS,
-    },
-    status: hasGemini
-      ? "✅ Gemini activo: 3.1 principal · 2.5 respaldo automático"
-      : "❌ Sin API Key — solo respuestas locales de emergencia",
-    uptime: Math.floor(process.uptime()),
-  });
+  const { getChatStatus } = require("./services/chatService");
+  return res.json({...getChatStatus(), uptime: Math.floor(process.uptime())});
 });
 
 // Ruta para información del negocio (datos públicos del Dossier Comercial)
@@ -494,12 +478,6 @@ app.post("/api/chat", async (req, res) => {
     const sanitizedMessage = message.trim().substring(0, 1000);
     const chatHistory = Array.isArray(history) ? history.slice(-20) : [];
 
-    log(
-      "info",
-      "Chat",
-      `Mensaje de ${clientIP}: "${sanitizedMessage.substring(0, 60)}..."`,
-    );
-
     // Procesar mensaje usando el servicio centralizado
     const result = await processChatMessage(
       sanitizedMessage,
@@ -511,7 +489,7 @@ app.post("/api/chat", async (req, res) => {
     log(
       "info",
       "Chat",
-      `Respuesta (${result.source}) en ${elapsed}ms: "${result.response.substring(0, 60)}..."`,
+      `Respuesta (${result.source}) en ${elapsed}ms`,
     );
 
     // SIN delay artificial del servidor - el frontend maneja la UX de "escribiendo"
@@ -586,7 +564,7 @@ app.listen(PORT, () => {
   console.log(`║   🌐 URL: http://localhost:${PORT}                           ║`);
   console.log(`║   🏗️  Entorno: ${NODE_ENV.padEnd(46)}║`);
   console.log("║   📡 API: /api/health, /api/chat-status                   ║");
-  console.log("║   🤖 Chat: Gemini 3.1 principal · 2.5 respaldo             ║");
+  console.log("║   🤖 Chat: Gemini Flash y respaldo local             ║");
   console.log("║   📱 WhatsApp: Webhook activo en /api/webhook/whatsapp     ║");
   console.log("║   📊 Auditoría: Evaluación automática con IA               ║");
   console.log("║                                                            ║");
