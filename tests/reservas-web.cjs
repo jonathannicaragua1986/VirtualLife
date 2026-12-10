@@ -1,0 +1,20 @@
+const a=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const html=fs.readFileSync(__dirname+'/../public/index.html','utf8'),js=html.match(/<script>([\s\S]+)<\/script>/)[1];
+class El{constructor(){this.events={};this.attrs={};this.children=[];this.value='';this.hidden=true;}addEventListener(n,f){this.events[n]=f;}setAttribute(n,v){this.attrs[n]=v;}focus(){this.focused=true;}append(p){this.children.push(p);}fire(n,e={preventDefault(){}}){this.events[n](e);}}
+const els=Object.fromEntries([...html.matchAll(/\sid="([\w-]+)"/g)].map(x=>[x[1],new El()]));
+const cards=[new El(),new El(),new El()];cards.forEach((e,i)=>e.dataset={pick:['Cumpleaños','Reunión privada','Evento corporativo'][i]});
+const chips=['Precios','Cobertura','Juegos','Reservar'].map(s=>Object.assign(new El(),{textContent:s}));
+const document={getElementById:id=>els[id],querySelectorAll:s=>s==='.chip'?chips:cards,createElement:()=>new El()};
+vm.runInNewContext(js,{document,URL,encodeURIComponent});
+cards[2].fire('click');a.equal(els.event.value,'Evento corporativo');
+els.city.value=' ';els.quote.fire('submit');a.equal(els['quote-link'].hidden,true);
+els.city.value='Managua & Masaya';els.date.value='2027-01-03';els.group.value='12';els.quote.fire('submit');
+const uri=new URL(els['quote-link'].href);a.equal(uri.hostname,'wa.me');a.equal(uri.pathname,'/50575544500');a.match(uri.searchParams.get('text'),/Managua & Masaya/);a.match(uri.searchParams.get('text'),/03\/01\/2027/);a.match(uri.searchParams.get('text'),/Participantes: 12/);a.equal(els['quote-link'].hidden,false);
+els.quote.fire('input');a.equal(els['quote-link'].hidden,true);
+els['open-chat'].fire('click');a.equal(els.chat.hidden,false);a.equal(els['open-chat'].attrs['aria-expanded'],'true');
+chips.forEach(x=>x.fire('click'));a.equal(els.chatlog.children.length,8);a.match(els.chatlog.children[1].textContent,/cotización/);a.match(els.chatlog.children[3].textContent,/no atendemos en un local/);
+els.ask.value='¿Cuánto sale?';els.send.fire('submit');a.match(els.chatlog.children.at(-1).textContent,/precio depende/);
+els.ask.value='xyz';els.send.fire('submit');a.match(els.chatlog.children.at(-1).textContent,/No tengo una respuesta/);
+els.dock.fire('keydown',{key:'Escape',preventDefault(){}});a.equal(els.chat.hidden,true);
+a.doesNotMatch(js,/fetch\(|localStorage|window\.open/);
+console.log('OK: validación de ciudad, cotización, formato, destino, edición, chat guiado, texto libre, respuesta segura y teclado.');
