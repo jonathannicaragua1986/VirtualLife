@@ -125,7 +125,9 @@ app.use(
 );
 
 // Parser para JSON y formularios con límites de tamaño
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "1mb", verify(req, _res, raw) {
+  if (req.path === "/api/webhook/whatsapp") req.rawBody = raw;
+} }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 // ============================================
@@ -460,9 +462,7 @@ app.post("/api/reservacion", async (req, res) => {
 // ============================================
 
 const { processChatMessage } = require("./services/chatService");
-const { sendTextMessage, markAsRead, extractMessageData, verifyWebhook } = require("./services/whatsappService");
-const { findOrCreateLead, findOrCreateConversation, saveMessage, getConversationHistory } = require("./services/conversationService");
-const { auditConversation } = require("./services/auditService");
+const whatsappWebhook = require("./api/webhook/whatsapp");
 
 // Endpoint del chatbot con IA
 app.post("/api/chat", async (req, res) => {
@@ -534,113 +534,8 @@ app.post("/api/chat", async (req, res) => {
 // WEBHOOK DE WHATSAPP BUSINESS (META CLOUD API)
 // ============================================
 
-// Verificación del webhook (Meta envía un GET para validar)
-app.get("/api/webhook/whatsapp", (req, res) => {
-  log("info", "WhatsApp", "Solicitud de verificación de webhook recibida");
-  const result = verifyWebhook(req.query, process.env);
-  if (result.success) {
-    return res.status(200).send(result.challenge);
-  }
-  return res.status(403).send("Verificación fallida");
-});
-
-// Recepción de mensajes de WhatsApp (Meta envía un POST)
-app.post("/api/webhook/whatsapp", async (req, res) => {
-  // Responder inmediatamente a Meta (requisito: <5 segundos)
-  res.status(200).send("EVENT_RECEIVED");
-
-  try {
-    const messageData = extractMessageData(req.body);
-    if (!messageData) return; // No es un mensaje, ignorar
-
-    // Si no es un tipo soportado (imagen, audio, etc.), informar al usuario
-    if (!messageData.isSupported) {
-      log("info", "WhatsApp", `Mensaje tipo '${messageData.type}' de ${messageData.from} (no soportado)`);
-      await sendTextMessage(
-        messageData.from,
-        "¡Hola! Por el momento solo puedo leer mensajes de texto. ¿Me podrías escribir tu consulta? 😊",
-        process.env
-      );
-      return;
-    }
-
-    log("info", "WhatsApp", `📩 Mensaje de ${messageData.contactName} (${messageData.from}): "${messageData.text.substring(0, 80)}"`);
-
-    // Marcar como leído (doble check azul)
-    markAsRead(messageData.messageId, process.env).catch(() => {});
-
-    if (!supabase) {
-      log("warn", "WhatsApp", "Supabase no disponible. Respondiendo sin persistencia.");
-      const result = await processChatMessage(messageData.text, [], process.env);
-      await sendTextMessage(messageData.from, result.response, process.env);
-      return;
-    }
-
-    // 1. Buscar o crear lead
-    const lead = await findOrCreateLead(supabase, {
-      phone: messageData.from,
-      name: messageData.contactName,
-      channel: "whatsapp",
-    });
-
-    // 2. Buscar o crear conversación activa
-    const { conversation, isNew, closedPrevious } = await findOrCreateConversation(
-      supabase,
-      lead.id,
-      "whatsapp"
-    );
-
-    // 3. Si se cerró una conversación anterior, auditarla (en background)
-    if (closedPrevious) {
-      auditConversation(supabase, closedPrevious.id, process.env).catch((err) =>
-        log("error", "WhatsApp", `Error en auditoría async: ${err.message}`)
-      );
-    }
-
-    // 4. Guardar mensaje del usuario
-    await saveMessage(supabase, {
-      conversationId: conversation.id,
-      role: "usuario",
-      content: messageData.text,
-      metadata: { whatsapp_msg_id: messageData.messageId, contact_name: messageData.contactName },
-    });
-
-    // 5. Obtener historial para contexto de IA
-    const history = await getConversationHistory(supabase, conversation.id, 15);
-
-    // 6. Procesar con María (chatService)
-    const result = await processChatMessage(messageData.text, history, process.env);
-
-    // 7. Guardar respuesta de María
-    await saveMessage(supabase, {
-      conversationId: conversation.id,
-      role: "asistente",
-      content: result.response,
-      metadata: { source: result.source },
-    });
-
-    // 8. Enviar respuesta por WhatsApp
-    await sendTextMessage(messageData.from, result.response, process.env);
-
-    log("info", "WhatsApp", `✅ Respuesta enviada a ${messageData.contactName} (${result.source})`);
-
-  } catch (error) {
-    log("error", "WhatsApp", `Error procesando mensaje: ${error.message}`);
-    // Intentar enviar un mensaje de error al usuario
-    try {
-      const msgData = extractMessageData(req.body);
-      if (msgData?.from) {
-        await sendTextMessage(
-          msgData.from,
-          "Disculpá, tuve un problema técnico momentáneo. ¿Podrías repetir tu mensaje? 🙏",
-          process.env
-        );
-      }
-    } catch (e) {
-      log("error", "WhatsApp", `Error enviando mensaje de error: ${e.message}`);
-    }
-  }
-});
+app.get("/api/webhook/whatsapp", whatsappWebhook);
+app.post("/api/webhook/whatsapp", whatsappWebhook);
 
 // ============================================
 // RUTA PRINCIPAL - SIRVE EL FRONTEND
@@ -700,3 +595,4 @@ app.listen(PORT, () => {
 
 
 module.exports = app;
+
