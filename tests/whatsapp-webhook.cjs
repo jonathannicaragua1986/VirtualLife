@@ -37,3 +37,17 @@ test('retryable Graph error requests replay; permanent OAuth failure logs only c
  await h(req(event([m()])),r);assert.equal(r.code,503);
  status=401;await h(req(event([m()])),s);assert.equal(s.code,200);assert.match(JSON.stringify(notes),/190/);assert.doesNotMatch(JSON.stringify(notes),/private response/);
 });
+
+test('generated WhatsApp text is delivered and CRM knows its origin',async()=>{
+ let answer,crm;
+ const h=handler({generate:async(msg,history,_env,options)=>{
+  assert.equal(msg,'¿Tiene que ser en su local?');assert.deepEqual(history,[]);assert.equal(options.channel,'whatsapp');
+  return {response:'No, llegamos al lugar de tu evento.',source:'gemini'};
+ },request:async(_url,op)=>{answer=JSON.parse(op.body).text.body;return ok();},save:async(_m,_r,source)=>{crm=source;}});
+ const r=res();await h(req(event([m('m2','¿Tiene que ser en su local?')])),r);
+ assert.equal(r.code,200);assert.equal(answer,'No, llegamos al lugar de tu evento.');assert.equal(crm,'whatsapp-gemini');
+});
+test('provider failure still delivers the guided response',async()=>{
+ const h=handler({generate:async()=>{throw Error('offline');},request:async(_url,op)=>{assert.match(JSON.parse(op.body).text.body,/Soy María/);return ok();}});
+ const r=res();await h(req(event([m()])),r);assert.equal(r.code,200);
+});

@@ -1,5 +1,6 @@
 "use strict";
 const { createHmac, timingSafeEqual } = require("node:crypto");
+const { generateReply } = require("../../services/chatService");
 const MAX_BYTES = 256 * 1024;
 const RECENT_MS = 24 * 60 * 60_000;
 const EVENT_ACK = "EVENT_RECEIVED";
@@ -65,12 +66,18 @@ function replyFor(message) {
   return "Gracias por escribir a Virtual Life. Contanos el tipo de evento, la fecha tentativa, el municipio y el número de participantes. El equipo debe confirmar por este chat los detalles que no puedo resolver.";
 }
 
-function createHandler({ env = process.env, request = globalThis.fetch, log = console, now = Date.now, save = async () => {}, accepted = new Map(), pending = new Map() } = {}) {
+function createHandler({ env = process.env, request = globalThis.fetch, log = console, now = Date.now, generate = generateReply, save = async () => {}, accepted = new Map(), pending = new Map() } = {}) {
   async function send(message, phoneId, token) {
     if (accepted.has(message.id)) return "duplicate";
     if (pending.has(message.id)) return pending.get(message.id);
     const task = (async () => {
-      const reply = replyFor(message);
+      let ai = null;
+      if (message.type === "text" && typeof message.text?.body === "string" && message.text.body.trim()) {
+        try { ai = await generate(message.text.body, [], env, {budgetMs:6500, log, channel:"whatsapp"}); }
+        catch (_) { log.warn("[WA] generation_unavailable"); }
+      }
+      const source = ai?.response ? "whatsapp-gemini" : "whatsapp-guided";
+      const reply = ai?.response || replyFor(message);
       try {
         const version = /^v\d+\.\d+$/.test(env.WHATSAPP_GRAPH_VERSION || "") ? env.WHATSAPP_GRAPH_VERSION : "v21.0";
         const response = await request("https://graph.facebook.com/" + version + "/" + phoneId + "/messages", {
@@ -90,11 +97,11 @@ function createHandler({ env = process.env, request = globalThis.fetch, log = co
         }
         accepted.set(message.id, now());
         while (accepted.size > 2048) accepted.delete(accepted.keys().next().value);
-        log.info("[WA] outbound_accepted");
+        log.info("[WA] outbound_accepted", { source });
         // Existing CRM is best effort and never decides whether to answer.
         let timer;
         try {
-          await Promise.race([Promise.resolve().then(() => save(message, reply)), new Promise(resolve => {
+          await Promise.race([Promise.resolve().then(() => save(message, reply, source)), new Promise(resolve => {
             timer = setTimeout(() => { log.warn("[WA] crm_budget_expired"); resolve(); }, 1000);
           })]);
         } catch (_) { log.warn("[WA] crm_write_failed"); }
@@ -148,7 +155,7 @@ function createHandler({ env = process.env, request = globalThis.fetch, log = co
 }
 
 let db;
-async function saveToCrm(message, reply) {
+async function saveToCrm(message, reply, source) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY || message.type !== "text") return;
   if (!db) {
     const { createClient } = require("@supabase/supabase-js");
@@ -164,7 +171,7 @@ async function saveToCrm(message, reply) {
   const { conversation } = await findOrCreateConversation(db, lead.id, "whatsapp");
   await saveMessage(db, { conversationId: conversation.id, role: "usuario", content: message.text.body,
     metadata: { whatsapp_msg_id: message.id } });
-  await saveMessage(db, { conversationId: conversation.id, role: "asistente", content: reply, metadata: { source: "whatsapp-guided" } });
+  await saveMessage(db, { conversationId: conversation.id, role: "asistente", content: reply, metadata: { source } });
 }
 
 module.exports = createHandler({ save: saveToCrm, accepted: ACCEPTED, pending: IN_FLIGHT });
