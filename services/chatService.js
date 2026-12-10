@@ -58,7 +58,7 @@ function contentsFor(history, current) {
   add("user", current);
   return out;
 }
-async function generateReply(message,history,env = process.env,{request=globalThis.fetch,budgetMs=9000,log=console,channel="web"}={}) {
+async function generateReply(message,history,env = process.env,{request=globalThis.fetch,budgetMs=11000,log=console,channel="web"}={}) {
   const current = summarize(message);
   const {key,selected}=route(env);
   if (!current || !key) return null;
@@ -66,10 +66,11 @@ async function generateReply(message,history,env = process.env,{request=globalTh
   for (const [i,model] of selected.entries()) {
     const remaining=deadline-Date.now();
     if (remaining<350) break;
+    const firstBudget = model===hydrogen ? 4600 : Math.floor(budgetMs*0.67);
     try {
       const response=await request("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{
         method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},
-        signal:AbortSignal.timeout(i===0 ? Math.min(remaining,Math.floor(budgetMs*0.67)) : remaining),
+        signal:AbortSignal.timeout(i===0 ? Math.min(remaining,firstBudget) : remaining),
         body:JSON.stringify({
           systemInstruction:{parts:[{text:system}]},contents:contentsFor(history,current),
           generationConfig:{temperature:0.35,maxOutputTokens:model===hydrogen?1000:640,thinkingConfig:{thinkingLevel:model===hydrogen?"LOW":"MINIMAL"}}

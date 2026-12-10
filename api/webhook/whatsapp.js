@@ -73,7 +73,7 @@ function createHandler({ env = process.env, request = globalThis.fetch, log = co
     const task = (async () => {
       let ai = null;
       if (message.type === "text" && typeof message.text?.body === "string" && message.text.body.trim()) {
-        try { ai = await generate(message.text.body, [], env, {budgetMs:6500, log, channel:"whatsapp"}); }
+        try { ai = await generate(message.text.body, [], env, {budgetMs:10500, log, channel:"whatsapp"}); }
         catch (_) { log.warn("[WA] generation_unavailable"); }
       }
       const source = ai?.response ? "whatsapp-gemini" : "whatsapp-guided";
